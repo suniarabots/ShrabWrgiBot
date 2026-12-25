@@ -1,6 +1,9 @@
+import html
 import importlib
+import json
 import re
 import time
+import traceback
 from platform import python_version as y
 from sys import argv
 
@@ -44,6 +47,10 @@ from FallenRobot import (
 from FallenRobot.modules import ALL_MODULES
 from FallenRobot.modules.helper_funcs.chat_status import is_user_admin
 from FallenRobot.modules.helper_funcs.misc import paginate_modules
+
+# Chatbot module disable / remove from auto-loader
+EXCLUDED_MODULES = {"chatbot"}
+ACTIVE_MODULES = [m for m in ALL_MODULES if m.lower() not in EXCLUDED_MODULES]
 
 
 def get_readable_time(seconds: int) -> str:
@@ -119,7 +126,7 @@ DATA_EXPORT = []
 CHAT_SETTINGS = {}
 USER_SETTINGS = {}
 
-for module_name in ALL_MODULES:
+for module_name in ACTIVE_MODULES:
     imported_module = importlib.import_module("FallenRobot.modules." + module_name)
     if not hasattr(imported_module, "__mod_name__"):
         imported_module.__mod_name__ = imported_module.__name__
@@ -186,7 +193,6 @@ def start(update: Update, context: CallbackContext):
                         [[InlineKeyboardButton(text="◁", callback_data="help_back")]]
                     ),
                 )
-
             elif args[0].lower() == "markdownhelp":
                 IMPORTED["exᴛʀᴀs"].markdown_help_sender(update)
             elif args[0].lower().startswith("stngs_"):
@@ -197,10 +203,8 @@ def start(update: Update, context: CallbackContext):
                     send_settings(match.group(1), update.effective_user.id, False)
                 else:
                     send_settings(match.group(1), update.effective_user.id, True)
-
             elif args[0][1:].isdigit() and "rᴜʟᴇs" in IMPORTED:
                 IMPORTED["rᴜʟᴇs"].send_rules(update, args[0], from_pm=True)
-
         else:
             first_name = update.effective_user.first_name
             update.effective_message.reply_sticker(
@@ -224,60 +228,52 @@ def start(update: Update, context: CallbackContext):
 
 def error_handler(update, context):
     """Log the error and send a telegram message to notify the developer."""
-    # Log the error before we do anything else, so we can see it even if something breaks.
     LOGGER.error(msg="Exception while handling an update:", exc_info=context.error)
 
-    # traceback.format_exception returns the usual python message about an exception, but as a
-    # list of strings rather than a single string, so we have to join them together.
     tb_list = traceback.format_exception(
         None, context.error, context.error.__traceback__
     )
     tb = "".join(tb_list)
 
-    # Build the message with some markup and additional information about what happened.
+    update_dump = (
+        html.escape(json.dumps(update.to_dict(), indent=2, ensure_ascii=False))
+        if update is not None
+        else "None"
+    )
+
     message = (
         "An exception was raised while handling an update\n"
         "<pre>update = {}</pre>\n\n"
         "<pre>{}</pre>"
-    ).format(
-        html.escape(json.dumps(update.to_dict(), indent=2, ensure_ascii=False)),
-        html.escape(tb),
-    )
+    ).format(update_dump, html.escape(tb))
 
     if len(message) >= 4096:
         message = message[:4096]
-    # Finally, send the message
-    context.bot.send_message(chat_id=OWNER_ID, text=message, parse_mode=ParseMode.HTML)
+
+    try:
+        context.bot.send_message(
+            chat_id=OWNER_ID, text=message, parse_mode=ParseMode.HTML
+        )
+    except TelegramError:
+        pass
 
 
-# for test purposes
 def error_callback(update: Update, context: CallbackContext):
     error = context.error
     try:
         raise error
     except Unauthorized:
-        print("no nono1")
-        print(error)
-        # remove update.message.chat_id from conversation list
+        LOGGER.warning("Unauthorized: %s", error)
     except BadRequest:
-        print("no nono2")
-        print("BadRequest caught")
-        print(error)
-
-        # handle malformed requests - read more below!
+        LOGGER.warning("BadRequest caught: %s", error)
     except TimedOut:
-        print("no nono3")
-        # handle slow connection problems
+        LOGGER.warning("TimedOut")
     except NetworkError:
-        print("no nono4")
-        # handle other connection problems
+        LOGGER.warning("NetworkError")
     except ChatMigrated as err:
-        print("no nono5")
-        print(err)
-        # the chat_id of a group has changed, use e.new_chat_id instead
+        LOGGER.warning("ChatMigrated: %s", err)
     except TelegramError:
-        print(error)
-        # handle all other telegram related errors
+        LOGGER.warning("TelegramError: %s", error)
 
 
 def help_button(update, context):
@@ -286,8 +282,6 @@ def help_button(update, context):
     prev_match = re.match(r"help_prev\((.+?)\)", query.data)
     next_match = re.match(r"help_next\((.+?)\)", query.data)
     back_match = re.match(r"help_back", query.data)
-
-    print(query.message.chat.id)
 
     try:
         if mod_match:
@@ -306,7 +300,6 @@ def help_button(update, context):
                     [[InlineKeyboardButton(text="◁", callback_data="help_back")]]
                 ),
             )
-
         elif prev_match:
             curr_page = int(prev_match.group(1))
             query.message.edit_text(
@@ -316,7 +309,6 @@ def help_button(update, context):
                     paginate_modules(curr_page - 1, HELPABLE, "help")
                 ),
             )
-
         elif next_match:
             next_page = int(next_match.group(1))
             query.message.edit_text(
@@ -326,7 +318,6 @@ def help_button(update, context):
                     paginate_modules(next_page + 1, HELPABLE, "help")
                 ),
             )
-
         elif back_match:
             query.message.edit_text(
                 text=HELP_STRINGS,
@@ -337,7 +328,6 @@ def help_button(update, context):
             )
 
         context.bot.answer_callback_query(query.id)
-
     except BadRequest:
         pass
 
@@ -377,14 +367,9 @@ def Fallen_about_callback(update: Update, context: CallbackContext):
                         InlineKeyboardButton(
                             text="ᴅᴇᴠᴇʟᴏᴩᴇʀ", url=f"tg://user?id={OWNER_ID}"
                         ),
-                        InlineKeyboardButton(
-                            text="sᴏᴜʀᴄᴇ",
-                            callback_data="source_",
-                        ),
+                        InlineKeyboardButton(text="sᴏᴜʀᴄᴇ", callback_data="source_"),
                     ],
-                    [
-                        InlineKeyboardButton(text="◁", callback_data="fallen_back"),
-                    ],
+                    [InlineKeyboardButton(text="◁", callback_data="fallen_back")],
                 ]
             ),
         )
@@ -412,9 +397,7 @@ def Fallen_about_callback(update: Update, context: CallbackContext):
                             url="https://github.com/AnonymousX1025",
                         ),
                     ],
-                    [
-                        InlineKeyboardButton(text="◁", callback_data="fallen_"),
-                    ],
+                    [InlineKeyboardButton(text="◁", callback_data="fallen_")],
                 ]
             ),
         )
@@ -468,10 +451,9 @@ def Source_about_callback(update: Update, context: CallbackContext):
 
 
 def get_help(update: Update, context: CallbackContext):
-    chat = update.effective_chat  # type: Optional[Chat]
+    chat = update.effective_chat
     args = update.effective_message.text.split(None, 1)
 
-    # ONLY send help in PM
     if chat.type != chat.PRIVATE:
         if len(args) >= 2 and any(args[1].lower() == x for x in HELPABLE):
             module = args[1].lower()
@@ -503,12 +485,7 @@ def get_help(update: Update, context: CallbackContext):
                             ),
                         )
                     ],
-                    [
-                        InlineKeyboardButton(
-                            text="ᴏᴩᴇɴ ʜᴇʀᴇ",
-                            callback_data="help_back",
-                        )
-                    ],
+                    [InlineKeyboardButton(text="ᴏᴩᴇɴ ʜᴇʀᴇ", callback_data="help_back")],
                 ]
             ),
         )
@@ -529,7 +506,6 @@ def get_help(update: Update, context: CallbackContext):
                 [[InlineKeyboardButton(text="◁", callback_data="help_back")]]
             ),
         )
-
     else:
         send_help(chat.id, HELP_STRINGS)
 
@@ -546,14 +522,12 @@ def send_settings(chat_id, user_id, user=False):
                 "These are your current settings:" + "\n\n" + settings,
                 parse_mode=ParseMode.MARKDOWN,
             )
-
         else:
             dispatcher.bot.send_message(
                 user_id,
                 "Seems like there aren't any user specific settings available :'(",
                 parse_mode=ParseMode.MARKDOWN,
             )
-
     else:
         if CHAT_SETTINGS:
             chat_name = dispatcher.bot.getChat(chat_id).title
@@ -605,7 +579,6 @@ def settings_button(update: Update, context: CallbackContext):
                     ]
                 ),
             )
-
         elif prev_match:
             chat_id = prev_match.group(1)
             curr_page = int(prev_match.group(2))
@@ -619,7 +592,6 @@ def settings_button(update: Update, context: CallbackContext):
                     )
                 ),
             )
-
         elif next_match:
             chat_id = next_match.group(1)
             next_page = int(next_match.group(2))
@@ -633,7 +605,6 @@ def settings_button(update: Update, context: CallbackContext):
                     )
                 ),
             )
-
         elif back_match:
             chat_id = back_match.group(1)
             chat = bot.get_chat(chat_id)
@@ -646,7 +617,6 @@ def settings_button(update: Update, context: CallbackContext):
                 ),
             )
 
-        # ensure no spinny white circle
         bot.answer_callback_query(query.id)
         query.message.delete()
     except BadRequest as excp:
@@ -659,11 +629,10 @@ def settings_button(update: Update, context: CallbackContext):
 
 
 def get_settings(update: Update, context: CallbackContext):
-    chat = update.effective_chat  # type: Optional[Chat]
-    user = update.effective_user  # type: Optional[User]
-    msg = update.effective_message  # type: Optional[Message]
+    chat = update.effective_chat
+    user = update.effective_user
+    msg = update.effective_message
 
-    # ONLY send settings in PM
     if chat.type != chat.PRIVATE:
         if is_user_admin(chat, user.id):
             text = "Click here to get this chat's settings, as well as yours."
@@ -682,15 +651,12 @@ def get_settings(update: Update, context: CallbackContext):
                     ]
                 ),
             )
-        else:
-            text = "Click here to check your settings."
-
     else:
         send_settings(chat.id, user.id, True)
 
 
 def migrate_chats(update: Update, context: CallbackContext):
-    msg = update.effective_message  # type: Optional[Message]
+    msg = update.effective_message
     if msg.migrate_to_chat_id:
         old_chat = update.effective_chat.id
         new_chat = msg.migrate_to_chat_id
@@ -733,24 +699,20 @@ def main():
             LOGGER.warning(e.message)
 
     start_handler = CommandHandler("start", start, run_async=True)
-
     help_handler = CommandHandler("help", get_help, run_async=True)
     help_callback_handler = CallbackQueryHandler(
         help_button, pattern=r"help_.*", run_async=True
     )
-
     settings_handler = CommandHandler("settings", get_settings, run_async=True)
     settings_callback_handler = CallbackQueryHandler(
         settings_button, pattern=r"stngs_", run_async=True
     )
-
     about_callback_handler = CallbackQueryHandler(
         Fallen_about_callback, pattern=r"fallen_", run_async=True
     )
     source_callback_handler = CallbackQueryHandler(
         Source_about_callback, pattern=r"source_", run_async=True
     )
-
     migrate_handler = MessageHandler(Filters.status_update.migrate, migrate_chats)
 
     dispatcher.add_handler(start_handler)
@@ -762,7 +724,7 @@ def main():
     dispatcher.add_handler(settings_callback_handler)
     dispatcher.add_handler(migrate_handler)
 
-    dispatcher.add_error_handler(error_callback)
+    dispatcher.add_error_handler(error_handler)
 
     LOGGER.info("Using long polling.")
     updater.start_polling(timeout=15, read_latency=4, drop_pending_updates=True)
@@ -776,7 +738,7 @@ def main():
 
 
 if __name__ == "__main__":
-    LOGGER.info("Successfully loaded modules: " + str(ALL_MODULES))
+    LOGGER.info("Successfully loaded modules: " + str(ACTIVE_MODULES))
     telethn.start(bot_token=TOKEN)
     pbot.start()
     main()
